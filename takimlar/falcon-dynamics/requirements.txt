@@ -1,0 +1,5 @@
+# Ek Python paketi gerekmez.
+# Çalışma zamanı (onnxruntime — TI TIDL destekli sürümü —, numpy, opencv/Pillow) referans ortamla (t3-gem-o1-edgeai 11.0)
+# gelir; bilerek sabitlenmedi, çünkü pip ile kurulacak bir onnxruntime TI'nin hızlandırıcı destekli sürümünün
+# yerine geçerek TIDLExecutionProvider'ı devre dışı bırakırdı.
+# Eğitim/dışa aktarma (yalnızca ana bilgisayarda, karta kurulmaz): training/DERLEME.md

@@ -1,0 +1,7 @@
+# Takım klasörüne özel yoksayma kuralları
+__pycache__/
+*.pyc
+kalibrasyon/
+cikti/
+*.pt
+.venv/

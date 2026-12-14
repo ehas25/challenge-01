@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Canlı demo: kamera → YOLO26 tespit (hızlandırıcıda) → izleme (+IMU telafisi) → ekran/MJPEG/video.
+
+Örnekler (kartta, root olarak ve Edge AI ortamı yüklüyken: `sudo su; source /opt/t3-edgeai-env`):
+    python3 src/canli.py --kaynak /dev/video-usb-cam0 --yayin 8081          # tarayıcıdan http://<kart-ip>:8081
+    python3 src/canli.py --kaynak video.mp4 --cikti demo.mp4 --imu kapali    # dosyadan çalıştır
+    python3 src/canli.py --kaynak 0 --imu spi:/dev/spidev0.3 --goster        # masaüstü pencere
+
+Bu uygulama yalnızca görüntü üzerine tespit/iz bilgisi çizer; bir uçuş/kontrol çıktısı üretmez.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import cv2  # noqa: E402
+
+from imu import imu_ac  # noqa: E402
+from izleyici import EksenEslemesi, Izleyici, birincil_iz  # noqa: E402
+from tespit import Tespitci, on_isle, coz  # noqa: E402
+
+RENK = {"onayli": (0, 200, 0), "kayip": (0, 165, 255), "aday": (200, 200, 200)}
+
+
+class MJPEGYayin:
+    def __init__(self, port: int):
+        self._kare = None
+        self._kilit = threading.Lock()
+        yayin = self
+
+        class Isleyici(BaseHTTPRequestHandler):
+            def log_message(self, *a):  # sessiz
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=kare")
+                self.end_headers()
+                try:
+                    while True:
+                        with yayin._kilit:
+                            jpg = yayin._kare
+                        if jpg is not None:
+                            self.wfile.write(b"--kare\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpg))
+                            self.wfile.write(jpg + b"\r\n")
+                        time.sleep(0.03)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        self.sunucu = ThreadingHTTPServer(("0.0.0.0", port), Isleyici)
+        threading.Thread(target=self.sunucu.serve_forever, daemon=True).start()
+
+    def gonder(self, bgr: np.ndarray) -> None:
+        ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            with self._kilit:
+                self._kare = jpg.tobytes()
+
+
+def kaynak_ac(kaynak: str):
+    if kaynak.isdigit():
+        cap = cv2.VideoCapture(int(kaynak), cv2.CAP_V4L2) if sys.platform.startswith("linux") else cv2.VideoCapture(int(kaynak))
+    elif kaynak.startswith("/dev/"):
+        cap = cv2.VideoCapture(kaynak, cv2.CAP_V4L2)
+    else:
+        cap = cv2.VideoCapture(kaynak)
+    if cap.isOpened() and (kaynak.isdigit() or kaynak.startswith("/dev/")):
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap
+
+
+def ciz(kare, izler, tespitler, bilgi, fps, imu_var, birincil):
+    for t in tespitler:
+        x1, y1, x2, y2 = (int(v) for v in t[:4])
+        cv2.rectangle(kare, (x1, y1), (x2, y2), (255, 255, 255), 1)
+    for iz in izler:
+        x1, y1, x2, y2 = (int(v) for v in iz.kutu)
+        kalin = 3 if birincil is not None and iz.kimlik == birincil.kimlik else 2
+        cv2.rectangle(kare, (x1, y1), (x2, y2), RENK[iz.durum], kalin)
+        etiket = f"#{iz.kimlik} {iz.skor:.2f}" + (" tahmin" if iz.durum == "kayip" else "")
+        cv2.putText(kare, etiket, (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, RENK[iz.durum], 1, cv2.LINE_AA)
+    cv2.putText(kare, f"{bilgi.saglayici} {bilgi.girdi_w}x{bilgi.girdi_h} | {fps:4.1f} FPS | IMU: {'acik' if imu_var else 'kapali'}",
+                (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--kaynak", default="0", help="kamera no, /dev/video* ya da video dosyası")
+    p.add_argument("--model", type=Path, default=None)
+    p.add_argument("--arka-uc", choices=["auto", "tidl", "cpu"], default=None)
+    p.add_argument("--esik", type=float, default=0.25)
+    p.add_argument("--imu", default="otomatik", help="kapali | otomatik | spi:/dev/spidev0.3 | csv:dosya.csv")
+    p.add_argument("--gorus-acisi", type=float, default=120.0, help="yatay görüş açısı (derece)")
+    p.add_argument("--eksen", default="gz,gx,gy", help="yaw,pitch,roll için jiroskop ekseni (örn. 'gz,-gx,gy')")
+    p.add_argument("--yayin", type=int, default=0, help="MJPEG yayın portu (0: kapalı)")
+    p.add_argument("--cikti", type=Path, default=None, help="annotasyonlu video dosyası")
+    p.add_argument("--goster", action="store_true", help="cv2 penceresi (masaüstü gerekir)")
+    p.add_argument("--en-fazla-kare", type=int, default=0)
+    args = p.parse_args()
+
+    tespitci = Tespitci(args.model, args.arka_uc)
+    b = tespitci.bilgi
+    print(f"model={tespitci.model_yolu.name} {b.girdi_w}x{b.girdi_h} saglayici={b.saglayici}", flush=True)
+    tespitci.isit(5)
+
+    cap = kaynak_ac(args.kaynak)
+    if not cap.isOpened():
+        print(f"HATA: kaynak açılamadı: {args.kaynak}", file=sys.stderr)
+        return 2
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    imu = imu_ac(args.imu if args.imu != "otomatik" else "otomatik")
+    yaw, pitch, roll = (s.strip() for s in args.eksen.split(","))
+    izleyici = Izleyici(w, h, args.gorus_acisi, eksen=EksenEslemesi(yaw, pitch, roll))
+    yayin = MJPEGYayin(args.yayin) if args.yayin else None
+    yazici = None
+    if args.cikti:
+        yazici = cv2.VideoWriter(str(args.cikti), cv2.VideoWriter_fourcc(*"mp4v"), 20.0, (w, h))
+
+    onceki, fps, n = time.perf_counter(), 0.0, 0
+    try:
+        while True:
+            ok, kare = cap.read()
+            if not ok:
+                break
+            simdi = time.perf_counter()
+            dt = simdi - onceki
+            onceki = simdi
+            x, lb = on_isle(kare, b.girdi_h, b.girdi_w)
+            tespitler = coz(tespitci.ham(x), lb, args.esik)
+            izler = izleyici.guncelle(tespitler, dt, imu.jiroskop() if imu else None)
+            fps = 0.9 * fps + 0.1 * (1.0 / max(dt, 1e-3)) if n else 1.0 / max(dt, 1e-3)
+            ciz(kare, izler, tespitler, b, fps, imu is not None, birincil_iz(izler))
+            if yayin:
+                yayin.gonder(kare)
+            if yazici:
+                yazici.write(kare)
+            if args.goster:
+                cv2.imshow("falcon-dynamics", kare)
+                if cv2.waitKey(1) & 0xFF in (27, ord("q")):
+                    break
+            n += 1
+            if args.en_fazla_kare and n >= args.en_fazla_kare:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cap.release()
+        if yazici:
+            yazici.release()
+        if imu:
+            imu.kapat()
+    print(f"{n} kare işlendi, ortalama {fps:.1f} FPS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
