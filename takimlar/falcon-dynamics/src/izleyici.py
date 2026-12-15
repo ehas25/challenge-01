@@ -88,7 +88,8 @@ class Izleyici:
         yaw, pitch, roll = (math.radians(v) for v in self.eksen.oku(*jiro_dps))
         return -yaw * dt * self.px_rad_x, pitch * dt * self.px_rad_y, -roll * dt
 
-    def _oteleme(self, iz: Iz, dx: float, dy: float, roll: float) -> None:
+    def _oteleme(self, iz: Iz, dx: float, dy: float, roll: float) -> np.ndarray:
+        """İz kutusunu (dx, dy, roll) kadar öteler ve yeni merkezi döndürür."""
         c = iz.merkez
         if roll:
             mx, my = self.w / 2, self.h / 2
@@ -98,14 +99,18 @@ class Izleyici:
         c = c + np.array([dx, dy])
         b = iz.boyut / 2
         iz.kutu = np.array([c[0] - b[0], c[1] - b[1], c[0] + b[0], c[1] + b[1]])
+        return c
 
     # -- ana adım ---------------------------------------------------------------
     def guncelle(self, tespitler: np.ndarray, dt: float, jiro_dps: tuple[float, float, float] | None = None
                  ) -> list[Iz]:
         """tespitler: [N,6]. dt: önceki kareden beri geçen saniye. Döndürür: görünür/tahmini izler."""
         dx, dy, roll = self.ego_kayma(jiro_dps, dt)
-        for iz in self.izler:  # tahmin: sabit hız + IMU telafisi
-            self._oteleme(iz, iz.hiz[0] * dt + dx, iz.hiz[1] * dt + dy, roll)
+        ego_merkezler: list[np.ndarray] = []
+        for iz in self.izler:  # önce IMU telafisi (referans), sonra hedef hızıyla tahmin
+            ego_c = self._oteleme(iz, dx, dy, roll)
+            ego_merkezler.append(ego_c)
+            self._oteleme(iz, iz.hiz[0] * dt, iz.hiz[1] * dt, 0.0)
             iz.yas += 1
 
         kutular = tespitler[:, :4] if len(tespitler) else np.zeros((0, 4))
@@ -123,7 +128,7 @@ class Izleyici:
                 i, j = np.unravel_index(np.argmax(skor), skor.shape)
                 if skor[i, j] <= 0:
                     break
-                self._ata(self.izler[i], tespitler[j], dt)
+                self._ata(self.izler[i], tespitler[j], dt, ego_merkezler[i])
                 eslesen_tespit.add(int(j))
                 eslesen_iz.add(int(i))
                 skor[i, :] = -1
@@ -140,22 +145,25 @@ class Izleyici:
 
         yasayan = []
         for iz in self.izler:
-            if iz.kayip > 0:
-                iz.durum = "kayip"
-            elif iz.isabet >= self.onay_isabet:
-                iz.durum = "onayli"
-            if iz.kayip <= self.en_fazla_kayip and not (iz.durum == "aday" and iz.kayip > 2):
-                yasayan.append(iz)
+            onayli_mi = iz.isabet >= self.onay_isabet
+            if onayli_mi:
+                iz.durum = "kayip" if iz.kayip > 0 else "onayli"
+                if iz.kayip <= self.en_fazla_kayip:
+                    yasayan.append(iz)
+            else:
+                iz.durum = "aday"
+                if iz.kayip <= 2:
+                    yasayan.append(iz)
         self.izler = yasayan
         return [i for i in self.izler if i.durum != "aday" or i.kayip == 0]
 
-    def _ata(self, iz: Iz, tespit: np.ndarray, dt: float) -> None:
-        onceki = iz.merkez
+    def _ata(self, iz: Iz, tespit: np.ndarray, dt: float, ego_onceki: np.ndarray) -> None:
         yeni_kutu = tespit[:4].astype(float)
         # kutuyu yumuşat (ani boyut zıplamalarını azalt)
         iz.kutu = 0.3 * iz.kutu + 0.7 * yeni_kutu
         if dt > 0:
-            hiz = (iz.merkez - onceki) / dt
+            # hız, IMU ile telafi edilmiş önceki merkezden ölçülür (kamera dönüşünden bağımsız)
+            hiz = (iz.merkez - ego_onceki) / dt
             iz.hiz = (1 - self.hiz_katsayisi) * iz.hiz + self.hiz_katsayisi * hiz
         iz.skor = float(tespit[4])
         iz.isabet += 1

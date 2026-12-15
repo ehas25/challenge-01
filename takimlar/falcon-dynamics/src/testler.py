@@ -56,6 +56,26 @@ def test_imu_telafisi_kaymayi_onceden_kestirir():
     assert math.isfinite(hata)
 
 
+def test_sabit_hiz_sonmez():
+    """Sabit hızla hareket eden hedefin hız tahmini sıfıra sönmemeli."""
+    iz = Izleyici(640, 480)
+    dt = 0.05  # 20 FPS -> 100 px/sn = 5 px/kare
+    for k in range(15):
+        x = 100.0 + 5.0 * k
+        iz.guncelle(np.array([[x, 200, x + 40, 230, 0.9, 0]], dtype=np.float32), dt)
+    assert abs(iz.izler[0].hiz[0] - 100.0) < 15.0, iz.izler[0].hiz
+
+
+def test_tek_kare_sahte_tespit_hayalet_olmaz():
+    """Onaylanmamış 1 karelik sahte tespit, tespit kesilince kayıp kutu olarak kalmamalı."""
+    iz = Izleyici(640, 480, onay_isabet=3, en_fazla_kayip=30)
+    iz.guncelle(np.array([[100, 100, 140, 130, 0.6, 0]], dtype=np.float32), 0.05)
+    for _ in range(3):
+        gorunen = iz.guncelle(np.zeros((0, 6), dtype=np.float32), 0.05)
+        assert gorunen == [], gorunen
+    assert iz.izler == [], iz.izler
+
+
 if __name__ == "__main__":
     for ad, f in list(globals().items()):
         if ad.startswith("test_"):

@@ -31,6 +31,10 @@ from tespit import Tespitci, on_isle, coz  # noqa: E402
 RENK = {"onayli": (0, 200, 0), "kayip": (0, 165, 255), "aday": (200, 200, 200)}
 
 
+class _YenidenKullanSunucu(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 class MJPEGYayin:
     def __init__(self, port: int):
         self._kare = None
@@ -56,7 +60,7 @@ class MJPEGYayin:
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
-        self.sunucu = ThreadingHTTPServer(("0.0.0.0", port), Isleyici)
+        self.sunucu = _YenidenKullanSunucu(("0.0.0.0", port), Isleyici)
         threading.Thread(target=self.sunucu.serve_forever, daemon=True).start()
 
     def gonder(self, bgr: np.ndarray) -> None:
@@ -81,7 +85,7 @@ def kaynak_ac(kaynak: str):
     return cap
 
 
-def ciz(kare, izler, tespitler, bilgi, fps, imu_var, birincil):
+def ciz(kare, izler, tespitler, bilgi, fps, jiro, birincil):
     for t in tespitler:
         x1, y1, x2, y2 = (int(v) for v in t[:4])
         cv2.rectangle(kare, (x1, y1), (x2, y2), (255, 255, 255), 1)
@@ -91,7 +95,8 @@ def ciz(kare, izler, tespitler, bilgi, fps, imu_var, birincil):
         cv2.rectangle(kare, (x1, y1), (x2, y2), RENK[iz.durum], kalin)
         etiket = f"#{iz.kimlik} {iz.skor:.2f}" + (" tahmin" if iz.durum == "kayip" else "")
         cv2.putText(kare, etiket, (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, RENK[iz.durum], 1, cv2.LINE_AA)
-    cv2.putText(kare, f"{bilgi.saglayici} {bilgi.girdi_w}x{bilgi.girdi_h} | {fps:4.1f} FPS | IMU: {'acik' if imu_var else 'kapali'}",
+    imu_yazi = f"{jiro[0]:+.0f},{jiro[1]:+.0f},{jiro[2]:+.0f} dps" if jiro is not None else "kapali"
+    cv2.putText(kare, f"{bilgi.saglayici} {bilgi.girdi_w}x{bilgi.girdi_h} | {fps:4.1f} FPS | IMU: {imu_yazi}",
                 (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
 
 
@@ -119,8 +124,13 @@ def main() -> int:
     if not cap.isOpened():
         print(f"HATA: kaynak açılamadı: {args.kaynak}", file=sys.stderr)
         return 2
-    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    imu = imu_ac(args.imu if args.imu != "otomatik" else "otomatik")
+    ok, ilk_kare = cap.read()
+    if not ok or ilk_kare is None:
+        print(f"HATA: kaynaktan kare okunamadı: {args.kaynak}", file=sys.stderr)
+        cap.release()
+        return 2
+    h, w = ilk_kare.shape[:2]
+    imu = imu_ac(args.imu)
     yaw, pitch, roll = (s.strip() for s in args.eksen.split(","))
     izleyici = Izleyici(w, h, args.gorus_acisi, eksen=EksenEslemesi(yaw, pitch, roll))
     yayin = MJPEGYayin(args.yayin) if args.yayin else None
@@ -129,19 +139,18 @@ def main() -> int:
         yazici = cv2.VideoWriter(str(args.cikti), cv2.VideoWriter_fourcc(*"mp4v"), 20.0, (w, h))
 
     onceki, fps, n = time.perf_counter(), 0.0, 0
+    kare = ilk_kare
     try:
         while True:
-            ok, kare = cap.read()
-            if not ok:
-                break
             simdi = time.perf_counter()
             dt = simdi - onceki
             onceki = simdi
             x, lb = on_isle(kare, b.girdi_h, b.girdi_w)
             tespitler = coz(tespitci.ham(x), lb, args.esik)
-            izler = izleyici.guncelle(tespitler, dt, imu.jiroskop() if imu else None)
+            jiro = imu.jiroskop() if imu else None
+            izler = izleyici.guncelle(tespitler, dt, jiro)
             fps = 0.9 * fps + 0.1 * (1.0 / max(dt, 1e-3)) if n else 1.0 / max(dt, 1e-3)
-            ciz(kare, izler, tespitler, b, fps, imu is not None, birincil_iz(izler))
+            ciz(kare, izler, tespitler, b, fps, jiro, birincil_iz(izler))
             if yayin:
                 yayin.gonder(kare)
             if yazici:
@@ -152,6 +161,9 @@ def main() -> int:
                     break
             n += 1
             if args.en_fazla_kare and n >= args.en_fazla_kare:
+                break
+            ok, kare = cap.read()
+            if not ok:
                 break
     except KeyboardInterrupt:
         pass
