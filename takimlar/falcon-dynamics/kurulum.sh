@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Kurulum sonrası adım (internet açıkken, olcum/calistir.py tarafından çalıştırılır).
-# model/indir.txt ile indirilen TIDL derleme çıktılarını (tidl_artifacts.tar.gz) açar.
-# Bu adımdan sonra proje internetsiz çalışır.
+# Kurulum sonrası adım (olcum/calistir.py tarafından çalıştırılır).
+# model/tidl_artifacts.tar.gz içindeki AM67A TIDL derleme çıktılarını model/artifacts/ altına açar.
+# Bu adımdan sonra proje tamamen çevrimdışı çalışır.
 set -euo pipefail
 cd "${TAKIM_DIZINI:-$(cd "$(dirname "$0")" && pwd)}"
 

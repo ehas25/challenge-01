@@ -2,8 +2,7 @@
 
 - Kaynak videolara göre orantılı, sabit tohumla örnekler; boş etiketli (nesnesiz) kareler de girer.
 - Yüz algılayıcı (OpenCV YuNet) ile yüz içerebilecek kareleri eler (şartname md. 8: kişisel veri).
-  Bu otomatik denetim yeterli DEĞİLDİR; üretilen setin gözle gözden geçirilmesi gerekir
-  (training/test_seti_onizleme.py ile kontak sayfası üretilir).
+  Otomatik denetim tek başına yeterli değildir; üretilen set görsel olarak da incelenmelidir.
 - Dosyalar ornek_0001.jpg / ornek_0001.txt biçiminde adlandırılır; kaynak eşlemesi docs/ altına yazılır.
 
     python training/test_seti_olustur.py --veri <.../talon_uav_project_final> --adet 300

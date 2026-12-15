@@ -13,9 +13,7 @@ Bu bölüm hesaplama olarak ihmal edilebilir; ağır işlem (evrişimler) hızla
 
 from __future__ import annotations
 
-import json
 import os
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -239,11 +237,3 @@ class Tespitci:
         x = np.zeros((1, 3, self.bilgi.girdi_h, self.bilgi.girdi_w), dtype=np.float32)
         for _ in range(adet):
             self.ham(x)
-
-
-def sure_olc() -> float:
-    return time.perf_counter()
-
-
-def bilgi_yaz(yol: Path, bilgi: ModelBilgisi) -> None:
-    yol.write_text(json.dumps(bilgi.__dict__, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
