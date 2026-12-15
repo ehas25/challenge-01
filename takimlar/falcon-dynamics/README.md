@@ -113,7 +113,7 @@ Antigravity (Google DeepMind) kod yardımcısı: dışa aktarma, çözümleme, d
 
 - **Takım:** falcon-dynamics
 - **Takım Kaptanı:** ehas25
-- **Üyeler:** [üyelerin GitHub kullanıcı adları eklenecek]
+- **Üyeler:** ehas25 (+1 takım üyesi, donanım ve kart testleri — GitHub hesabı yok)
 - **Danışman:** yok
 - **Lisans:** Bu repodaki çalışmalar referans repodaki lisans koşullarına tabidir; [LICENSE](LICENSE) dosyasına bakın.
 - **Üçüncü taraf model, veri seti ve kütüphaneler:**
