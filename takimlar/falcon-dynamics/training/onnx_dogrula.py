@@ -36,12 +36,13 @@ def main() -> None:
 
     tespitci = Tespitci(args.model, "cpu")
     yolo = YOLO(str(args.agirlik))
-    yolukl = sorted(y for y in args.goruntuler.iterdir() if y.suffix.lower() in (".jpg", ".png"))[::max(1, 1)][:args.adet]
+    yolukl = sorted(y for y in args.goruntuler.iterdir() if y.suffix.lower() in (".jpg", ".png"))[:args.adet]
     uyum = fark = toplam = 0
     for yol in yolukl:
         img = goruntu_oku(yol)
         bizim = tespitci.tespit_et(img, esik=0.25)
-        r = yolo.predict(img, imgsz=(480, 640), conf=0.25, verbose=False, device="cpu")[0].boxes
+        r = yolo.predict(img, imgsz=(tespitci.bilgi.girdi_h, tespitci.bilgi.girdi_w),
+                         conf=0.25, verbose=False, device="cpu")[0].boxes
         ref = np.concatenate([r.xyxy.cpu().numpy(), r.conf.cpu().numpy()[:, None]], axis=1) if len(r) else np.zeros((0, 5))
         toplam += 1
         if len(bizim) == len(ref) == 0:

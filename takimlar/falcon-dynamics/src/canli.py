@@ -37,8 +37,9 @@ class _YenidenKullanSunucu(ThreadingHTTPServer):
 
 class MJPEGYayin:
     def __init__(self, port: int):
-        self._kare = None
-        self._kilit = threading.Lock()
+        self._kare: bytes | None = None
+        self._sira = 0
+        self._kosul = threading.Condition()
         yayin = self
 
         class Isleyici(BaseHTTPRequestHandler):
@@ -46,18 +47,26 @@ class MJPEGYayin:
                 pass
 
             def do_GET(self):
+                if self.path == "/favicon.ico":
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=kare")
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
+                son_sira = 0
                 try:
                     while True:
-                        with yayin._kilit:
+                        with yayin._kosul:
+                            yayin._kosul.wait_for(lambda: yayin._sira != son_sira, timeout=1.0)
+                            if yayin._sira == son_sira or yayin._kare is None:
+                                continue
                             jpg = yayin._kare
-                        if jpg is not None:
-                            self.wfile.write(b"--kare\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpg))
-                            self.wfile.write(jpg + b"\r\n")
-                        time.sleep(0.03)
-                except (BrokenPipeError, ConnectionResetError):
+                            son_sira = yayin._sira
+                        self.wfile.write(b"--kare\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpg))
+                        self.wfile.write(jpg + b"\r\n")
+                except (BrokenPipeError, ConnectionResetError, OSError):
                     pass
 
         self.sunucu = _YenidenKullanSunucu(("0.0.0.0", port), Isleyici)
@@ -66,8 +75,10 @@ class MJPEGYayin:
     def gonder(self, bgr: np.ndarray) -> None:
         ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
-            with self._kilit:
+            with self._kosul:
                 self._kare = jpg.tobytes()
+                self._sira += 1
+                self._kosul.notify_all()
 
 
 def kaynak_ac(kaynak: str):
@@ -94,7 +105,7 @@ def ciz(kare, izler, tespitler, bilgi, fps, jiro, birincil):
         kalin = 3 if birincil is not None and iz.kimlik == birincil.kimlik else 2
         cv2.rectangle(kare, (x1, y1), (x2, y2), RENK[iz.durum], kalin)
         etiket = f"#{iz.kimlik} {iz.skor:.2f}" + (" tahmin" if iz.durum == "kayip" else "")
-        cv2.putText(kare, etiket, (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, RENK[iz.durum], 1, cv2.LINE_AA)
+        cv2.putText(kare, etiket, (max(0, x1), max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, RENK[iz.durum], 1, cv2.LINE_AA)
     imu_yazi = f"{jiro[0]:+.0f},{jiro[1]:+.0f},{jiro[2]:+.0f} dps" if jiro is not None else "kapali"
     cv2.putText(kare, f"{bilgi.saglayici} {bilgi.girdi_w}x{bilgi.girdi_h} | {fps:4.1f} FPS | IMU: {imu_yazi}",
                 (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
@@ -142,14 +153,21 @@ def main() -> int:
     kare = ilk_kare
     try:
         while True:
-            simdi = time.perf_counter()
-            dt = simdi - onceki
-            onceki = simdi
+            t_bas = time.perf_counter()
             x, lb = on_isle(kare, b.girdi_h, b.girdi_w)
             tespitler = coz(tespitci.ham(x), lb, args.esik)
-            jiro = imu.jiroskop() if imu else None
+            jiro = None
+            if imu is not None:
+                try:
+                    jiro = imu.jiroskop()
+                except OSError:
+                    jiro = None
+            simdi = time.perf_counter()
+            dt = min(max(simdi - onceki, 1e-3), 0.25) if n else max(simdi - t_bas, 1e-3)
+            onceki = simdi
             izler = izleyici.guncelle(tespitler, dt, jiro)
-            fps = 0.9 * fps + 0.1 * (1.0 / max(dt, 1e-3)) if n else 1.0 / max(dt, 1e-3)
+            anlik_fps = 1.0 / max(simdi - t_bas if n == 0 else dt, 1e-3)
+            fps = 0.9 * fps + 0.1 * anlik_fps if n else anlik_fps
             ciz(kare, izler, tespitler, b, fps, jiro, birincil_iz(izler))
             if yayin:
                 yayin.gonder(kare)

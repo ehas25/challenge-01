@@ -83,8 +83,13 @@ def main() -> None:
                           output_names=ad, dynamo=False)
     if not args.sadelestirme_yok:
         # Shape/Gather/Div gibi statik şekil düğümlerini sabitlere katlar (TIDL için gerekli)
+        import onnx
         import onnxslim
         onnxslim.slim(str(args.cikti), output_model=str(args.cikti))
+        m = onnx.load(str(args.cikti))
+        if m.ir_version > 8:  # karttaki onnxruntime 1.15 uyumu
+            m.ir_version = 8
+            onnx.save(m, str(args.cikti))
     print(f"yazıldı: {args.cikti} ({args.cikti.stat().st_size / 1e6:.1f} MB), girdi 1x3x{args.yukseklik}x{args.genislik}")
     print("sınıflar:", yolo.names)
 

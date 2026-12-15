@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from izleyici import EksenEslemesi, Izleyici  # noqa: E402
 from metrik import degerlendir  # noqa: E402
+from tespit import Letterbox, coz, iou_matrisi  # noqa: E402
 
 
 def test_metrik_mukemmel_ve_bos():
@@ -74,6 +75,17 @@ def test_tek_kare_sahte_tespit_hayalet_olmaz():
         gorunen = iz.guncelle(np.zeros((0, 6), dtype=np.float32), 0.05)
         assert gorunen == [], gorunen
     assert iz.izler == [], iz.izler
+
+
+def test_ters_kutu_guvenligi():
+    """Ters/negatif boyutlu (niceleme uç durumu) kutular elenmeli ve IoU=0 vermeli."""
+    ters = np.array([[50, 50, 10, 10]], dtype=np.float32)
+    normal = np.array([[10, 10, 50, 50]], dtype=np.float32)
+    assert float(iou_matrisi(ters, normal)[0, 0]) == 0.0
+    kutu = np.full((1, 4, 2, 2), -5.0, dtype=np.float32)  # x2 < x1, y2 < y1
+    sinif = np.full((1, 1, 2, 2), 5.0, dtype=np.float32)  # yüksek skor
+    cikti = coz([kutu, sinif], Letterbox(1.0, 0.0, 0.0, 64, 64), esik=0.25)
+    assert len(cikti) == 0, cikti
 
 
 if __name__ == "__main__":

@@ -105,9 +105,12 @@ def coz(ciktilar: list[np.ndarray], lb: Letterbox, esik: float = 0.25, en_fazla:
         y1 = (ay - k[1]) * stride
         x2 = (ax + k[2]) * stride
         y2 = (ay + k[3]) * stride
-        kutular.append(np.stack([x1, y1, x2, y2], axis=1))
-        skorlar.append(en_iyi[idx])
-        siniflar.append(olasilik[:, idx].argmax(axis=0))
+        gecerli = (x2 > x1) & (y2 > y1)
+        if not np.any(gecerli):
+            continue
+        kutular.append(np.stack([x1[gecerli], y1[gecerli], x2[gecerli], y2[gecerli]], axis=1))
+        skorlar.append(en_iyi[idx[gecerli]])
+        siniflar.append(olasilik[:, idx[gecerli]].argmax(axis=0))
     if not kutular:
         return np.zeros((0, 6), dtype=np.float32)
     kutu = np.concatenate(kutular)
@@ -135,8 +138,8 @@ def iou_matrisi(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     ix2 = np.minimum(a[:, None, 2], b[None, :, 2])
     iy2 = np.minimum(a[:, None, 3], b[None, :, 3])
     kesisim = np.clip(ix2 - ix1, 0, None) * np.clip(iy2 - iy1, 0, None)
-    alan_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
-    alan_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+    alan_a = np.clip(a[:, 2] - a[:, 0], 0, None) * np.clip(a[:, 3] - a[:, 1], 0, None)
+    alan_b = np.clip(b[:, 2] - b[:, 0], 0, None) * np.clip(b[:, 3] - b[:, 1], 0, None)
     return kesisim / np.maximum(alan_a[:, None] + alan_b[None, :] - kesisim, 1e-9)
 
 
@@ -213,7 +216,13 @@ class Tespitci:
                 str(self.model_yolu), sess_options=so,
                 providers=["TIDLExecutionProvider", "CPUExecutionProvider"],
                 provider_options=[tidl_opts, {}])
-            saglayici, aciklama = "TIDL", f"TIDLExecutionProvider, artifacts={art}"
+            aktif = self.oturum.get_providers()
+            if "TIDLExecutionProvider" in aktif:
+                saglayici, aciklama = "TIDL", f"TIDLExecutionProvider, artifacts={art}"
+            elif arka_uc == "tidl":
+                raise RuntimeError(f"TIDLExecutionProvider etkinleşmedi (aktif sağlayıcılar: {aktif})")
+            else:
+                saglayici, aciklama = "CPU", f"CPUExecutionProvider (TIDL başlatılamadı; aktif={aktif})"
         else:
             self.oturum = ort.InferenceSession(str(self.model_yolu), sess_options=so,
                                                providers=["CPUExecutionProvider"])
