@@ -5,8 +5,7 @@ Derleme x86 Linux ana bilgisayarda yapılır (kartta değil). Kartın Edge AI s�
 `edgeai-tidl-tools` etiketi kullanılmalıdır; T3 forumundaki yönlendirmeye göre `11_00_06_00`.
 Ortam hazırlığı için training/DERLEME.md dosyasına bakın. Özet:
 
-    export SOC=am67a
-    cd edgeai-tidl-tools && source ./tidl_tools_setup.sh   # TIDL_TOOLS_PATH ve LD_LIBRARY_PATH ayarlar
+    cd edgeai-tidl-tools && source ./setup_env.sh am67a   # TIDL_TOOLS_PATH ve LD_LIBRARY_PATH ayarlar
     python3 training/tidl_derle.py --model model/falcon_yolo26s_480x640.onnx \
         --kalibrasyon <kalibrasyon_goruntuleri/> --cikti model/artifacts
 
@@ -49,7 +48,7 @@ def main() -> int:
     args = p.parse_args()
 
     if not args.tidl_tools or not Path(args.tidl_tools).is_dir():
-        print("HATA: TIDL_TOOLS_PATH ayarlı değil (edgeai-tidl-tools: source ./tidl_tools_setup.sh)", file=sys.stderr)
+        print("HATA: TIDL_TOOLS_PATH ayarlı değil (edgeai-tidl-tools: source ./setup_env.sh am67a)", file=sys.stderr)
         return 2
     if "TIDLCompilationProvider" not in ort.get_available_providers():
         print("HATA: TIDLCompilationProvider yok; TI'nin onnxruntime paketi (edgeai-tidl-tools) kullanılmalı.",
@@ -91,7 +90,7 @@ def main() -> int:
     print("\nbitti. Çıktılar:", args.cikti)
     for f in sorted(args.cikti.iterdir()):
         print(f"  {f.name} ({f.stat().st_size / 1e6:.2f} MB)" if f.is_file() else f"  {f.name}/")
-    print("\nSonraki adım: tar -czf model/tidl_artifacts.tar.gz -C model artifacts ; sha256sum model/tidl_artifacts.tar.gz")
+    print("\nSonraki adım: tar --exclude='artifacts/tempDir' -czf model/tidl_artifacts.tar.gz -C model artifacts")
     return 0
 
 

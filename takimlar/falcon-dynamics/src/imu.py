@@ -12,15 +12,19 @@ IMU kullanılamıyorsa canlı demo IMU'suz çalışmaya devam eder (izleyici tel
 from __future__ import annotations
 
 import csv
-import fcntl
 import os
 import struct
 import time
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows'ta SPI yok; CSV kaydı yine de çalışsın
+    fcntl = None  # type: ignore
+
 # Kayıtlar (ICM-20948 veri sayfası)
 BANK_SEL = 0x7F
-B0_WHO_AM_I, B0_PWR_MGMT_1, B0_PWR_MGMT_2 = 0x00, 0x06, 0x07
+B0_WHO_AM_I, B0_USER_CTRL, B0_PWR_MGMT_1, B0_PWR_MGMT_2 = 0x00, 0x03, 0x06, 0x07
 B0_ACCEL_XOUT_H, B0_GYRO_XOUT_H = 0x2D, 0x33
 B2_GYRO_CONFIG_1, B2_ACCEL_CONFIG = 0x01, 0x14
 GYRO_DUYARLILIK = 16.4      # LSB/(derece/sn) @ ±2000 dps
@@ -37,6 +41,8 @@ class _SpiAygit:
     """spidev modülü olmadan ioctl ile SPI aktarımı."""
 
     def __init__(self, yol: str, hiz_hz: int = 1_000_000):
+        if fcntl is None:
+            raise OSError("SPI (fcntl) yalnızca Linux üzerinde kullanılabilir")
         self.fd = os.open(yol, os.O_RDWR)
         self.hiz = hiz_hz
         fcntl.ioctl(self.fd, SPI_IOC_WR_MODE, struct.pack("B", 0))
@@ -48,8 +54,8 @@ class _SpiAygit:
         import ctypes
         tx_buf = ctypes.create_string_buffer(tx, len(tx))
         rx_buf = ctypes.create_string_buffer(len(tx))
-        msg = struct.pack("QQIIHBBBBH", ctypes.addressof(tx_buf), ctypes.addressof(rx_buf), len(tx), self.hiz,
-                          0, 8, 0, 0, 0, 0)
+        msg = struct.pack("=QQIIHBBBBBB", ctypes.addressof(tx_buf), ctypes.addressof(rx_buf), len(tx), self.hiz,
+                          0, 8, 0, 0, 0, 0, 0)
         fcntl.ioctl(self.fd, SPI_IOC_MESSAGE_1, msg)
         return list(rx_buf.raw)
 
@@ -76,6 +82,7 @@ class ICM20948:
         self._bank = -1
         self._yaz(0, B0_PWR_MGMT_1, 0x80)           # yazılımsal sıfırlama
         time.sleep(0.1)
+        self._yaz(0, B0_USER_CTRL, 0x10)            # SPI kipinde I2C arayüzünü kapat (I2C_IF_DIS)
         self._yaz(0, B0_PWR_MGMT_1, 0x01)           # uyandır, otomatik saat
         self._yaz(0, B0_PWR_MGMT_2, 0x00)           # tüm eksenler açık
         kimlik = self._oku(0, B0_WHO_AM_I, 1)[0]
@@ -144,6 +151,8 @@ class IMUKayit:
         self._i = 0
 
     def jiroskop(self) -> tuple[float, float, float]:
+        if not self.satirlar:
+            return 0.0, 0.0, 0.0
         gecen = time.time() - self.t0
         while self._i + 1 < len(self.satirlar) and self.satirlar[self._i + 1][0] <= gecen:
             self._i += 1

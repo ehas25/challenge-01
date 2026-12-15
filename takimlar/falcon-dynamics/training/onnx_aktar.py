@@ -29,6 +29,25 @@ def ham_forward(self, x):
     return tuple(cikti)
 
 
+def sppf_3x3_donustur(model: torch.nn.Module) -> int:
+    """SPPF içindeki 5x5 stride-1 MaxPool'u matematiksel olarak eşdeğer iki 3x3 stride-1 MaxPool'a böler.
+
+    TIDL (AM67A), 5x5 stride-1 MaxPool'u desteklemediği için ağı CPU'ya bölüyordu; iki ardışık
+    3x3 stride-1 (pad=1) MaxPool bit-düzeyinde aynı çıktıyı üretir ve tüm ağı tek hızlandırıcı
+    alt grafiğinde tutar.
+    """
+    degisen = 0
+    for modul in model.modules():
+        if hasattr(modul, "m") and isinstance(modul.m, torch.nn.MaxPool2d):
+            if modul.m.kernel_size in (5, (5, 5)) and modul.m.stride in (1, (1, 1)) and modul.m.padding in (2, (2, 2)):
+                modul.m = torch.nn.Sequential(
+                    torch.nn.MaxPool2d(kernel_size=3, stride=1, padding=1),
+                    torch.nn.MaxPool2d(kernel_size=3, stride=1, padding=1),
+                )
+                degisen += 1
+    return degisen
+
+
 def main() -> None:
     from ultralytics import YOLO
 
@@ -39,11 +58,16 @@ def main() -> None:
     p.add_argument("--genislik", type=int, default=640)
     p.add_argument("--opset", type=int, default=17)
     p.add_argument("--sadelestirme-yok", action="store_true", help="onnxslim sadeleştirmesini atla")
+    p.add_argument("--sppf-5x5", action="store_true", help="SPPF 5x5 MaxPool'u 2x(3x3) olarak bölme")
     args = p.parse_args()
 
     yolo = YOLO(str(args.agirlik))
     model = yolo.model.float().eval()
     model.fuse(verbose=False)  # Conv+BN birleştir
+    if not args.sppf_5x5:
+        n = sppf_3x3_donustur(model)
+        if n:
+            print(f"SPPF 5x5 MaxPool -> 2x(3x3) dönüştürüldü ({n} blok)")
     kafa = model.model[-1]
     assert kafa.reg_max == 1, "bu betik YOLO26 (reg_max=1) içindir"
     assert hasattr(kafa, "one2one_cv2"), "one2one kafası yok: model YOLO26 uçtan uca değil"

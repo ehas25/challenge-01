@@ -24,11 +24,19 @@ def main() -> None:
     resimler = sorted((args.veri / "train" / "images").glob("*.jpg"))
     rng = random.Random(args.tohum)
     rng.shuffle(resimler)
+    hedef_poz = args.adet * 3 // 4
+    hedef_neg = args.adet - hedef_poz
     pozitif, negatif = [], []
     for r in resimler:
+        if len(pozitif) >= hedef_poz and len(negatif) >= hedef_neg:
+            break
         etiket = args.veri / "train" / "labels" / (r.stem + ".txt")
-        (pozitif if etiket.is_file() and etiket.read_text(encoding="utf-8").strip() else negatif).append(r)
-    secim = pozitif[: args.adet * 3 // 4] + negatif[: args.adet - args.adet * 3 // 4]
+        dolu = etiket.is_file() and etiket.read_text(encoding="utf-8").strip()
+        if dolu and len(pozitif) < hedef_poz:
+            pozitif.append(r)
+        elif not dolu and len(negatif) < hedef_neg:
+            negatif.append(r)
+    secim = pozitif + negatif
     args.hedef.mkdir(parents=True, exist_ok=True)
     for i, r in enumerate(secim):
         shutil.copyfile(r, args.hedef / f"kal_{i:03d}.jpg")

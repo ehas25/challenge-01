@@ -14,8 +14,8 @@ git clone https://github.com/TexasInstruments/edgeai-tidl-tools.git
 cd edgeai-tidl-tools
 git checkout 11_00_06_00
 export SOC=am67a
-source ./setup.sh                  # TI araçlarını ve onnxruntime-tidl paketini indirir/kurar
-source ./tidl_tools_setup.sh       # TIDL_TOOLS_PATH, LD_LIBRARY_PATH
+source ./setup.sh                  # TI araçlarını ve onnxruntime-tidl paketini indirir/kurar (Python 3.10)
+source ./setup_env.sh am67a        # TIDL_TOOLS_PATH, LD_LIBRARY_PATH
 ```
 
 ## 2. Kalibrasyon görüntülerini hazırla (eğitim verisinden)
@@ -26,11 +26,14 @@ python3 training/kalibrasyon_olustur.py --veri <talon_uav_project_final> --hedef
 
 ## 3. Derle
 
+`training/onnx_aktar.py`, SPPF bloğundaki üç `5×5 stride=1 MaxPool` katmanını matematiksel olarak eşdeğer ikişer `3×3 stride=1 MaxPool`'a böler (bit-düzeyinde 0,0 fark). Böylece tüm 360 ONNX düğümü tek bir C7x/MMA alt grafiğinde hızlandırıcıya gider (CPU'da 0 düğüm).
+
 ```bash
 python3 training/tidl_derle.py \
     --model model/falcon_yolo26s_480x640.onnx \
     --kalibrasyon kalibrasyon \
-    --cikti model/artifacts
+    --cikti model/artifacts \
+    --adet 20 --iterasyon 10 --bit 8 --dogruluk 1
 ```
 
 Doğruluk düşerse (kafa çıktıları 8 bit'te sorun çıkarabilir) kafa katmanlarını 16 bit tutun:
@@ -39,20 +42,16 @@ Doğruluk düşerse (kafa çıktıları 8 bit'te sorun çıkarabilir) kafa katma
 python3 training/tidl_derle.py ... --cikti-16bit kutu0,sinif0,kutu1,sinif1,kutu2,sinif2
 ```
 
-Derleme günlüğünde hangi alt grafiklerin TIDL'e verildiğini (`Number of subgraphs`) ve CPU'da kalan düğümleri
-görürsünüz; bu bilgiyi README'deki "Hızlandırıcıda / CPU'da çalışan kısım" bölümüne yazın.
+## 4. Paketle
 
-## 4. Paketle ve HuggingFace'e yükle
+`tempDir/` yalnızca derleyici ara dosyalarıdır (~86 MB) ve çalışma zamanında gerekmez; hariç tutulmalıdır:
 
 ```bash
-tar -czf model/tidl_artifacts.tar.gz -C model artifacts
-sha256sum model/tidl_artifacts.tar.gz
-# dosyayı HuggingFace model deposuna yükleyin, sonra model/indir.txt'ye şu satırı ekleyin:
-# tidl_artifacts.tar.gz https://huggingface.co/<kullanici>/<depo>/resolve/main/tidl_artifacts.tar.gz <sha256>
+tar --exclude='artifacts/tempDir' -czf model/tidl_artifacts.tar.gz -C model artifacts
+ls -lh model/tidl_artifacts.tar.gz
 ```
 
-`kurulum.sh` kurulum aşamasında arşivi `model/artifacts/` altına açar; `src/tespit.py` bu klasör varsa
-hızlandırıcıyı, yoksa CPU'yu kullanır.
+Arşiv yalnızca ~6,2 MB tuttuğu için doğrudan `model/` içinde tutulabilir (50 MB sınırının çok altında). `kurulum.sh`, kurulum aşamasında arşivi `model/artifacts/` altına açar; `src/tespit.py` bu klasör varsa `TIDLExecutionProvider`, yoksa CPU kullanır.
 
 ## 5. Kartta doğrula
 

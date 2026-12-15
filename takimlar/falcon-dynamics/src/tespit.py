@@ -207,10 +207,13 @@ class Tespitci:
                 f"TIDLExecutionProvider mevcut={'TIDLExecutionProvider' in mevcut}, artifacts={art}. "
                 "`sudo su; source /opt/t3-edgeai-env` ile ortamı yükleyin.")
         if kullan_tidl:
+            tidl_opts = {"artifacts_folder": str(art)}
+            if os.environ.get("TIDL_TOOLS_PATH"):
+                tidl_opts["tidl_tools_path"] = os.environ["TIDL_TOOLS_PATH"]
             self.oturum = ort.InferenceSession(
                 str(self.model_yolu), sess_options=so,
                 providers=["TIDLExecutionProvider", "CPUExecutionProvider"],
-                provider_options=[{"artifacts_folder": str(art)}, {}])
+                provider_options=[tidl_opts, {}])
             saglayici, aciklama = "TIDL", f"TIDLExecutionProvider, artifacts={art}"
         else:
             self.oturum = ort.InferenceSession(str(self.model_yolu), sess_options=so,

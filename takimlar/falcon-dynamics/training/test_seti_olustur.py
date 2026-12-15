@@ -44,6 +44,7 @@ def main() -> None:
     p.add_argument("--adet", type=int, default=300)
     p.add_argument("--tohum", type=int, default=26)
     p.add_argument("--yuz-modeli", type=Path, default=None, help="YuNet ONNX (face_detection_yunet_2023mar.onnx)")
+    p.add_argument("--yuz-esik", type=float, default=0.3, help="YuNet güven eşiği (düşük = daha sıkı eleme)")
     p.add_argument("--hedef", type=Path, default=Path("test-seti"))
     p.add_argument("--eslem", type=Path, default=Path("docs/test_seti_kaynak.csv"))
     args = p.parse_args()
@@ -57,7 +58,7 @@ def main() -> None:
     rng = random.Random(args.tohum)
     algilayici = None
     if args.yuz_modeli and args.yuz_modeli.is_file():
-        algilayici = cv2.FaceDetectorYN.create(str(args.yuz_modeli), "", (320, 320), 0.5)
+        algilayici = cv2.FaceDetectorYN.create(str(args.yuz_modeli), "", (320, 320), args.yuz_esik)
     else:
         print("UYARI: yüz modeli yok; otomatik yüz denetimi atlandı (görsel denetim şart)")
     secilen, elenen = [], 0
