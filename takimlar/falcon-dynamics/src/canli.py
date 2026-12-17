@@ -99,6 +99,46 @@ class MJPEGYayin:
             self._ham_kosul.notify_all()
 
 
+class _KameraOkuyucu:
+    """Canlı kameralarda kare okuma (USB bekleme) süresini hızlandırıcı çıkarımıyla örtüştürür."""
+
+    def __init__(self, cap):
+        self._cap = cap
+        self._kare: np.ndarray | None = None
+        self._ok = True
+        self._kilit = threading.Lock()
+        self._dur = False
+        self._t = threading.Thread(target=self._dongu, daemon=True)
+        self._t.start()
+
+    def _dongu(self) -> None:
+        while not self._dur:
+            ok, kare = self._cap.read()
+            with self._kilit:
+                self._ok = ok
+                if ok:
+                    self._kare = kare
+            if not ok:
+                break
+
+    def oku(self) -> tuple[bool, np.ndarray | None]:
+        for _ in range(200):
+            with self._kilit:
+                if self._kare is not None:
+                    kare = self._kare
+                    self._kare = None
+                    return True, kare
+                if not self._ok:
+                    return False, None
+            time.sleep(0.002)
+        return False, None
+
+    def kapat(self) -> None:
+        self._dur = True
+        self._t.join(timeout=1.0)
+        self._cap.release()
+
+
 def kaynak_ac(kaynak: str):
     if kaynak.isdigit():
         cap = cv2.VideoCapture(int(kaynak), cv2.CAP_V4L2) if sys.platform.startswith("linux") else cv2.VideoCapture(int(kaynak))
@@ -110,6 +150,7 @@ def kaynak_ac(kaynak: str):
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_FPS, 30)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return cap
 
@@ -149,10 +190,15 @@ def main() -> int:
     if not cap.isOpened():
         print(f"HATA: kaynak açılamadı: {args.kaynak}", file=sys.stderr)
         return 2
-    ok, ilk_kare = cap.read()
+    canli_kamera = args.kaynak.isdigit() or args.kaynak.startswith("/dev/")
+    okuyucu = _KameraOkuyucu(cap) if canli_kamera else None
+    ok, ilk_kare = okuyucu.oku() if okuyucu else cap.read()
     if not ok or ilk_kare is None:
         print(f"HATA: kaynaktan kare okunamadı: {args.kaynak}", file=sys.stderr)
-        cap.release()
+        if okuyucu:
+            okuyucu.kapat()
+        else:
+            cap.release()
         return 2
     h, w = ilk_kare.shape[:2]
     imu = imu_ac(args.imu)
@@ -194,13 +240,16 @@ def main() -> int:
             n += 1
             if args.en_fazla_kare and n >= args.en_fazla_kare:
                 break
-            ok, kare = cap.read()
-            if not ok:
+            ok, kare = okuyucu.oku() if okuyucu else cap.read()
+            if not ok or kare is None:
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        cap.release()
+        if okuyucu:
+            okuyucu.kapat()
+        else:
+            cap.release()
         if yazici:
             yazici.release()
         if imu:
