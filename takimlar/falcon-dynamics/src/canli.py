@@ -97,18 +97,14 @@ def kaynak_ac(kaynak: str):
 
 
 def ciz(kare, izler, tespitler, bilgi, fps, jiro, birincil):
-    for t in tespitler:
-        x1, y1, x2, y2 = (int(v) for v in t[:4])
-        cv2.rectangle(kare, (x1, y1), (x2, y2), (255, 255, 255), 1)
-    for iz in izler:
-        x1, y1, x2, y2 = (int(v) for v in iz.kutu)
-        kalin = 3 if birincil is not None and iz.kimlik == birincil.kimlik else 2
-        cv2.rectangle(kare, (x1, y1), (x2, y2), RENK[iz.durum], kalin)
-        etiket = f"#{iz.kimlik} {iz.skor:.2f}" + (" tahmin" if iz.durum == "kayip" else "")
-        cv2.putText(kare, etiket, (max(0, x1), max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, RENK[iz.durum], 1, cv2.LINE_AA)
-    imu_yazi = f"{jiro[0]:+.0f},{jiro[1]:+.0f},{jiro[2]:+.0f} dps" if jiro is not None else "kapali"
+    if birincil is not None:
+        x1, y1, x2, y2 = (int(v) for v in birincil.kutu)
+        cv2.rectangle(kare, (x1, y1), (x2, y2), RENK[birincil.durum], 3)
+        etiket = f"talon_uav #{birincil.kimlik} {birincil.skor:.2f}" + (" (tahmin)" if birincil.durum == "kayip" else "")
+        cv2.putText(kare, etiket, (max(0, x1), max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, RENK[birincil.durum], 2, cv2.LINE_AA)
+    imu_yazi = f"{jiro[0]:+.1f},{jiro[1]:+.1f},{jiro[2]:+.1f} dps" if jiro is not None else "kapali"
     cv2.putText(kare, f"{bilgi.saglayici} {bilgi.girdi_w}x{bilgi.girdi_h} | {fps:4.1f} FPS | IMU: {imu_yazi}",
-                (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
+                (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2, cv2.LINE_AA)
 
 
 def main() -> int:
@@ -155,7 +151,7 @@ def main() -> int:
         while True:
             t_bas = time.perf_counter()
             x, lb = on_isle(kare, b.girdi_h, b.girdi_w)
-            tespitler = coz(tespitci.ham(x), lb, args.esik)
+            tespitler = coz(tespitci.ham(x), lb, args.esik, nms_iou=0.45)
             jiro = None
             if imu is not None:
                 try:

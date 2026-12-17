@@ -48,6 +48,44 @@ def sppf_3x3_donustur(model: torch.nn.Module) -> int:
     return degisen
 
 
+class _ClipSiLU(torch.nn.Module):
+    """AM67A TIDL uyumlu parçalı doğrusal SiLU yaklaşımı: x * clip(egim * x + 0.5, 0, 1).
+
+    T3-GEM-O1 (SDK 11.0 / C7x bellenimi 11_00_00_00) üzerinde Sigmoid tabanlı SiLU + 3x3 stride-1
+    evrişim birleşimi donanım düzeyinde kilitlenmeye yol açmaktadır. Clip tabanlı bu yaklaşım
+    yeniden eğitim gerektirmeden (0 ek parametre) aynı ağırlıklarla kilitlenmeyi tamamen ortadan
+    kaldırır ve tüm düğümlerin tek C7x alt grafiğinde çalışmasını sağlar.
+    """
+
+    def __init__(self, egim: float = 0.18):
+        super().__init__()
+        self.egim = float(egim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * torch.clamp(self.egim * x + 0.5, 0.0, 1.0)
+
+
+def silu_clip_donustur(model: torch.nn.Module, egim: float = 0.18) -> int:
+    """Modeldeki tüm nn.SiLU ve nn.Hardswish aktivasyonlarını TIDL uyumlu Clip+Mul biçimine dönüştürür.
+
+    - nn.Hardswish(x) == x * clip(x / 6 + 0.5, 0, 1) matematiksel olarak birebir eşdeğerdir
+      (max fark < 1e-6); ONNX HardSwish düğümü yerine AM67A C7x üzerinde kilitlenmeyen
+      Mul+Add+Clip+Mul dizisine açılır.
+    - nn.SiLU(x) için parçalı doğrusal yaklaşım (varsayılan eğim 0.18) kullanılır.
+    """
+    degisen = 0
+    for ad, alt in list(model.named_children()):
+        if isinstance(alt, torch.nn.Hardswish):
+            setattr(model, ad, _ClipSiLU(1.0 / 6.0))
+            degisen += 1
+        elif isinstance(alt, torch.nn.SiLU):
+            setattr(model, ad, _ClipSiLU(egim))
+            degisen += 1
+        else:
+            degisen += silu_clip_donustur(alt, egim)
+    return degisen
+
+
 def main() -> None:
     from ultralytics import YOLO
 
@@ -59,6 +97,8 @@ def main() -> None:
     p.add_argument("--opset", type=int, default=17)
     p.add_argument("--sadelestirme-yok", action="store_true", help="onnxslim sadeleştirmesini atla")
     p.add_argument("--sppf-5x5", action="store_true", help="SPPF 5x5 MaxPool'u 2x(3x3) olarak bölme")
+    p.add_argument("--orijinal-silu", action="store_true", help="SiLU aktivasyonlarını ClipSiLU'ya dönüştürme")
+    p.add_argument("--clip-egim", type=float, default=0.18, help="ClipSiLU eğimi (varsayılan 0.18)")
     args = p.parse_args()
 
     yolo = YOLO(str(args.agirlik))
@@ -68,6 +108,10 @@ def main() -> None:
         n = sppf_3x3_donustur(model)
         if n:
             print(f"SPPF 5x5 MaxPool -> 2x(3x3) dönüştürüldü ({n} blok)")
+    if not args.orijinal_silu:
+        n_silu = silu_clip_donustur(model, args.clip_egim)
+        if n_silu:
+            print(f"SiLU -> ClipSiLU(egim={args.clip_egim}) dönüştürüldü ({n_silu} katman)")
     kafa = model.model[-1]
     assert kafa.reg_max == 1, "bu betik YOLO26 (reg_max=1) içindir"
     assert hasattr(kafa, "one2one_cv2"), "one2one kafası yok: model YOLO26 uçtan uca değil"

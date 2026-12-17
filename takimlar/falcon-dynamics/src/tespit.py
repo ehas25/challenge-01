@@ -69,8 +69,11 @@ def on_isle(bgr: np.ndarray, girdi_h: int, girdi_w: int) -> tuple[np.ndarray, Le
     sol, ust = int(round(pad_x - 0.1)), int(round(pad_y - 0.1))
     tuval = np.full((girdi_h, girdi_w, 3), BOS_DEGER, dtype=np.uint8)
     tuval[ust:ust + yeni_h, sol:sol + yeni_w] = bgr
-    rgb = tuval[:, :, ::-1]
-    x = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32)[None] / 255.0
+    if cv2 is not None and hasattr(cv2, "dnn"):
+        x = cv2.dnn.blobFromImage(tuval, scalefactor=1.0 / 255.0, swapRB=True, crop=False)
+    else:
+        rgb = tuval[:, :, ::-1]
+        x = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32)[None] / 255.0
     return x, Letterbox(oran, float(sol), float(ust), h, w)
 
 

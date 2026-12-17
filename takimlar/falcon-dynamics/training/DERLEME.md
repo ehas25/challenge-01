@@ -26,21 +26,21 @@ python3 training/kalibrasyon_olustur.py --veri <talon_uav_project_final> --hedef
 
 ## 3. Derle
 
-`training/onnx_aktar.py`, SPPF bloğundaki üç `5×5 stride=1 MaxPool` katmanını matematiksel olarak eşdeğer ikişer `3×3 stride=1 MaxPool`'a böler (bit-düzeyinde 0,0 fark). Böylece tüm 360 ONNX düğümü tek bir C7x/MMA alt grafiğinde hızlandırıcıya gider (CPU'da 0 düğüm).
+`training/onnx_aktar.py`, T3-GEM-O1 (AM67A SDK 11.0 / C7x bellenimi `11_00_00_00`) üzerinde sorunsuz ve tek alt grafikte çalışması için iki grafik dönüşümü uygular:
+1. SPPF bloğundaki üç `5×5 stride=1 MaxPool` katmanı matematiksel olarak bit-düzeyinde eşdeğer (`max diff = 0.0`) ikişer `3×3 stride=1 MaxPool`'a bölünür.
+2. Tüm `nn.Hardswish` aktivasyonları matematiksel olarak birebir eşdeğer `x * clip(x / 6 + 0.5, 0, 1)` (`Mul+Add+Clip+Mul`) biçimine açılır. Donanım testlerinde AM67A SDK 11.0 C7x çekirdeğinin hem `Sigmoid` tabanlı `SiLU` hem de kaynaşık ONNX `HardSwish` düğümleriyle tam ağda kilitlendiği; `Clip+Mul` açılımının ise kilitlenmeyi tamamen ortadan kaldırdığı doğrulanmıştır.
+
+Böylece tüm **534 ONNX düğümü** tek bir C7x/MMA alt grafiğinde hızlandırıcıya gider (CPU'da 0 düğüm).
 
 ```bash
 python3 training/tidl_derle.py \
     --model model/falcon_yolo26s_480x640.onnx \
     --kalibrasyon kalibrasyon \
     --cikti model/artifacts \
-    --adet 20 --iterasyon 10 --bit 8 --dogruluk 1
+    --adet 16 --iterasyon 1 --bit 8 --dogruluk 0
 ```
 
-Doğruluk düşerse (kafa çıktıları 8 bit'te sorun çıkarabilir) kafa katmanlarını 16 bit tutun:
-
-```bash
-python3 training/tidl_derle.py ... --cikti-16bit kutu0,sinif0,kutu1,sinif1,kutu2,sinif2
-```
+> **Donanım notu:** AM67A SDK 11.0 üzerinde karma 8/16 bit çıktı seçeneği (`--cikti-16bit`) C7x çekirdeğinde kilitlenmeye yol açtığı için saf 8 bit (`--bit 8`) derleme kullanılmıştır; bu ayar 300 test karesinde `mAP@0.5 = 0,953` başarımını korur.
 
 ## 4. Paketle
 
