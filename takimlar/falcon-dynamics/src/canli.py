@@ -106,7 +106,7 @@ class _KameraOkuyucu:
         self._cap = cap
         self._kare: np.ndarray | None = None
         self._ok = True
-        self._kilit = threading.Lock()
+        self._kosul = threading.Condition()
         self._dur = False
         self._t = threading.Thread(target=self._dongu, daemon=True)
         self._t.start()
@@ -114,24 +114,22 @@ class _KameraOkuyucu:
     def _dongu(self) -> None:
         while not self._dur:
             ok, kare = self._cap.read()
-            with self._kilit:
+            with self._kosul:
                 self._ok = ok
                 if ok:
                     self._kare = kare
+                self._kosul.notify_all()
             if not ok:
                 break
 
-    def oku(self) -> tuple[bool, np.ndarray | None]:
-        for _ in range(200):
-            with self._kilit:
-                if self._kare is not None:
-                    kare = self._kare
-                    self._kare = None
-                    return True, kare
-                if not self._ok:
-                    return False, None
-            time.sleep(0.002)
-        return False, None
+    def oku(self, zaman_asimi: float = 5.0) -> tuple[bool, np.ndarray | None]:
+        with self._kosul:
+            self._kosul.wait_for(lambda: self._kare is not None or not self._ok, timeout=zaman_asimi)
+            if self._kare is not None:
+                kare = self._kare
+                self._kare = None
+                return True, kare
+            return False, None
 
     def kapat(self) -> None:
         self._dur = True
