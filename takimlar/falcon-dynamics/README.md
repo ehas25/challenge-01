@@ -61,41 +61,42 @@ IMU eksen eşlemesi kameranın karta montajına bağlıdır: `--eksen yaw,pitch,
 
 ## Model
 
-- **Mimari:** YOLO26s (Ultralytics), 9,9 M parametre; giriş boyutu 640×480 (G×Y, sabit), sınıf sayısı 1 (`talon_uav`), aktivasyon `Hardswish`.
+- **Mimari:** YOLO26s (Ultralytics), 9,9 M parametre; giriş boyutu 512×384 (G×Y, sabit, 4:3 en-boy oranı), sınıf sayısı 1 (`talon_uav`), aktivasyon `Hardswish`.
 - **Model biçimi ve hızlandırıcı uyumu:** ONNX (opset 17, IR sürüm 8 — `onnxruntime 1.15` uyumlu), `onnxslim` ile sadeleştirilmiş. Grafik, NMS gerektirmeyen YOLO26 "one2one" kafasının **ham evrişim çıktılarında** kesilmiştir: `kutu0/sinif0/kutu1/sinif1/kutu2/sinif2` (stride 8/16/32). Gerçek T3-GEM-O1 (AM67A SDK 11.0 / C7x bellenimi `11_00_00_00`) donanım testlerinde iki kritik uyumluluk iyileştirmesi uygulanmıştır:
   1. **SPPF `5×5` MaxPool → `2×(3×3)` MaxPool:** Matematiksel olarak bit-düzeyinde eşdeğer (`max diff = 0.0`) dönüşümle CPU bölünmesi tamamen kaldırıldı.
   2. **`SiLU` → `Hardswish` ince ayarı ve `Mul+Add+Clip+Mul` açılımı:** Gerçek kart üzerinde yürütülen katman izolasyonu testlerinde AM67A C7x çekirdeğinin hem `Sigmoid` tabanlı `SiLU` hem de kaynaşık ONNX `HardSwish` düğümleriyle tam ağda donanım düzeyinde kilitlendiği tespit edildi. Model `nn.Hardswish` ile 640 px'te 6 epoch ince ayarlandı ve dışa aktarımda matematiksel olarak birebir eşdeğer `x * clip(x / 6 + 0.5, 0, 1)` (`Mul+Add+Clip+Mul`, `max diff < 1e-6`) biçimine açıldı; böylece kilitlenme tamamen giderildi ve tüm ağ tek C7x alt grafiğinde yüksek doğrulukla çalıştı.
   Kutu çözümleme (anchor±uzaklık), sigmoid ve eşikleme CPU'da numpy ile yapılır (`src/tespit.py`).
-- **Model dosyaları:** `model/falcon_yolo26s_480x640.onnx` (38,0 MB) ve AM67A TIDL derleme çıktıları `model/tidl_artifacts.tar.gz` (6,2 MB; `kurulum.sh` ile `model/artifacts/` altına açılır). İki dosya da 50 MB altındadır ve doğrudan repoda barındırılır; harici indirme bağlantısı gerekmez.
+- **Model dosyaları:** `model/falcon_yolo26s_384x512.onnx` (38,0 MB) ve AM67A TIDL derleme çıktıları `model/tidl_artifacts.tar.gz` (6,4 MB; `kurulum.sh` ile `model/artifacts/` altına açılır). İki dosya da 50 MB altındadır ve doğrudan repoda barındırılır; harici indirme bağlantısı gerekmez.
 - **Görev türü:** nesne tespiti (tek sınıf) + çok kareli izleme.
 - **Başarım metriği ve gerekçesi:** **mAP@0.5** (ek olarak mAP@0.5:0.95, kesinlik ve duyarlılık). Tek sınıflı, tek amaçlı bir tespit görevidir; izleyicinin hedefi yakalayabilmesi için kutunun hedefi doğru kapsaması (IoU ≥ 0.5) yeterlidir, bu yüzden birincil metrik mAP@0.5'tir. Sıkı kutu doğruluğunu gösteren mAP@0.5:0.95 ve işlem noktasındaki (skor ≥ 0.25) kesinlik/duyarlılık ek metriklerde verilir. mAP; COCO tarzı 101 noktalı enterpolasyonla `src/metrik.py` içinde hesaplanır. FPS ve gecikme yan metriktir.
 - **Eğitim verisi:** Takımın kendi çektiği ve etiketlediği FPV video kareleri (Ağustos 2026, 5 kaynak video; turuncu model uçak hedefi, kampüs/dış mekân ve iç mekân sahneleri). Yaklaşık 18 bin kare (eğitim 13 801 / doğrulama 2 871 / test 1 458), kutu etiketli, tek sınıf (`talon_uav`), YOLO biçimi; etiketleme Roboflow'da yapıldı. Karelerin yaklaşık %25'i hedefsiz (arka plan) örnektir. Veri seti paylaşılmamıştır; içinde tesadüfen yer alan kişiler nedeniyle yalnızca sıkı yüz filtresinden ve görsel incelemeden geçirilmiş 300 karelik test örneği yayımlanmıştır.
 - **Test verisi:** `test-seti/` — eğitim verisinin `test` bölümünden sabit tohumla seçilmiş 300 kare (226 hedefli, 74 hedefsiz; hedefsiz kareler yalnızca renk temelli yanlış alarmları sınamak için turuncu trafik konileri, kapılar ve laboratuvar sandalyeleri içeren zor negatifleri kapsar), 320×240 ve 640×480 JPEG, YOLO etiketli, [Test Seti Biçimleri](https://docs.t3gemstone.org/tr/competitions/t3-gemstone-challenge/edge-ai/test-set-formats) nesne tespiti düzeninde (`siniflar.txt`, `goruntuler/`, `etiketler/`). Kaynak eşlemesi `docs/test_seti_kaynak.csv`. Yüz içerebilecek kareler OpenCV YuNet (eşik 0,3) ile elenmiştir (96 kare). **Sınırlama:** bölümler kare düzeyinde rastgele ayrıldığı için test karelerinin bitişik kareleri eğitimde bulunur; bu nedenle test başarımı yeni bir ortamdaki başarımdan **iyimserdir**. Gerçek ortam başarımı canlı demoda gösterilir.
-- **Eğitim süreci:** İki aşamalı Kaggle GPU eğitimi (`training/egitim.py`): (1) COCO ön eğitimli `yolo26s.pt` üzerinden 1280 px, batch 8, 31 epoch temel eğitim (doğrulama mAP@0.5 = 0,971); (2) T3-GEM-O1 C7x uyumu ve 640×480 dağıtım çözünürlüğü için tüm 105 `nn.SiLU` katmanının `nn.Hardswish` ile değiştirilip 640 px, batch 16, 6 epoch (`close_mosaic=2`) ince ayarlanması.
+- **Eğitim süreci:** İki aşamalı Kaggle GPU eğitimi (`training/egitim.py`): (1) COCO ön eğitimli `yolo26s.pt` üzerinden 1280 px, batch 8, 31 epoch temel eğitim (doğrulama mAP@0.5 = 0,971); (2) T3-GEM-O1 C7x uyumu için tüm 105 `nn.SiLU` katmanının `nn.Hardswish` ile değiştirilip 640 px, batch 16, 6 epoch (`close_mosaic=2`) ince ayarlanması.
 - **Hızlandırıcıya derleme:** `training/onnx_aktar.py` → `training/tidl_derle.py` (x86 Linux'ta TI `edgeai-tidl-tools 11_00_06_00`, C7x firmware `11_00_00_00`, `onnxruntime-tidl 1.15.0`, `TIDLCompilationProvider`, saf 8 bit INT8, `accuracy_level=0`, **eğitim** verisinden 16 kalibrasyon karesi). Ayrıntı: `training/DERLEME.md`.
 - **Hızlandırıcıda / CPU'da çalışan kısım:**
   - **C7x/MMA hızlandırıcısında (TIDL):** ONNX grafiğinin tamamı — **534 / 534 düğüm (%100), 1 tek alt grafik** (`subgraph_0_tidl_net.bin`, 372 optimize katman: 102 Conv, 89 BatchNorm/Clip, 107 EltWise, 24 Slice, 19 Concat, 6 Pooling (3×3), 4 InnerProduct, 4 Transpose, 2 SoftMax, 2 Resize).
-  - **CPU'da kalan kısım:** ONNX grafiği içinde **0 düğüm**. Yalnızca ağ dışı hafif işlemler ARM Cortex-A53 CPU'dadır: görüntü okuma + letterbox ön işleme (`cv2.dnn.blobFromImage`, ~16,4 ms), ham kafa çıktısı çözümleme (numpy, ~2,9 ms) ve canlı modda izleyici + IMU telafisi.
+  - **CPU'da kalan kısım:** ONNX grafiği içinde **0 düğüm**. Yalnızca ağ dışı hafif işlemler ARM Cortex-A53 CPU'dadır: görüntü okuma + sıfır-kopyalı 4:3 ön işleme (`cv2.dnn.blobFromImage`, ~11,0 ms), ham kafa çıktısı çözümleme (numpy, ~2,7 ms) ve canlı modda izleyici + IMU telafisi + arka plan MJPEG kodlama.
 - **Hazır model kullanıldıysa:** Başlangıç ağırlığı Ultralytics `yolo26s.pt` (COCO ön eğitimli), AGPL-3.0; yukarıdaki veriyle ince ayar yapılmıştır.
 
 ## Sonuçlar
 
-Tüm kart ölçümleri gerçek **T3 Gemstone O1** donanımında, `sudo python3 olcum/calistir.py --takim falcon-dynamics` ile tamamen **çevrimdışı** (`unshare --net`) olarak elde edilmiştir (`durum: basarili`, `kurulum: 0,89 sn`, 300 kare toplam süre: `33,97 sn`, `saglayici: TIDL`).
+Tüm kart ölçümleri gerçek **T3 Gemstone O1** donanımında, `sudo python3 olcum/calistir.py --takim falcon-dynamics` ile tamamen **çevrimdışı** (`unshare --net`) olarak elde edilmiştir (`durum: basarili`, `kurulum: 1,05 sn`, 300 kare toplam süre: `26,61 sn`, `saglayici: TIDL`).
 
-| | T3-GEM-O1 TIDL INT8 (300 kare, resmi jüri) | T3-GEM-O1 Yalnız CPU (FP32, ilk 30 kare*) | Referans FP32 (PC, 300 kare) |
+| | T3-GEM-O1 TIDL INT8 (512×384, 300 kare, resmi jüri) | T3-GEM-O1 Yalnız CPU (512×384 FP32, ilk 30 kare*) | Referans FP32 (PC, 512×384, 300 kare) |
 |---|---|---|---|
-| **mAP@0.5** | **0,953** | 0,996* | 0,967 |
-| **mAP@0.5:0.95** | **0,608** | 0,594* | 0,662 |
-| **Kesinlik / duyarlılık (skor ≥ 0.25, IoU 0.5)** | **0,933 / 0,920** | 1,000 / 0,933* | 0,912 / 0,960 |
-| **FPS (uçtan uca)** | **13,73 FPS** | 0,58 FPS | — |
-| **Gecikme ortalama / p95 (ms)** | **72,8 / 74,8 ms** | 1715,7 / 1755,5 ms | — |
-| **Salt model çıkarım süresi (ms)** | **53,6 ms** (18,7 FPS) | 1699,3 ms (0,59 FPS) | — |
-| **Ön işleme / çözümleme (ms)** | 16,4 / 2,9 ms | 14,0 / 2,5 ms | — |
+| **mAP@0.5** | **0,944** | 0,968* | 0,964 |
+| **mAP@0.5:0.95** | **0,603** | 0,580* | 0,647 |
+| **Kesinlik / duyarlılık (skor ≥ 0.25, IoU 0.5)** | **0,899 / 0,867** | 0,824 / 0,933* | 0,856 / 0,947 |
+| **FPS (uçtan uca)** | **20,61 FPS** | 0,92 FPS | — |
+| **Gecikme ortalama / p95 (ms)** | **48,5 / 50,1 ms** | 1086,0 / 1096,8 ms | — |
+| **Salt model çıkarım süresi (ms)** | **34,9 ms** (28,7 FPS) | 1067,8 ms (0,94 FPS) | — |
+| **Ön işleme / çözümleme (ms)** | 11,0 / 2,7 ms | 15,8 / 2,4 ms | — |
 
-*\*Kart üzerindeki yalnız ARM Cortex-A53 CPU ölçümü kare başına ~1,72 sn sürdüğü için hız karşılaştırması ilk 30 karede alınmıştır; 300 karelik tam FP32 doğruluk referansı aynı ONNX modeliyle sağ sütunda verilmiştir.*
+*\*Kart üzerindeki yalnız ARM Cortex-A53 CPU ölçümü kare başına ~1,09 sn sürdüğü için hız karşılaştırması ilk 30 karede alınmıştır; 300 karelik tam FP32 doğruluk referansı aynı ONNX modeliyle sağ sütunda verilmiştir.*
 
-- **Hızlandırıcı kazanımı (T3-GEM-O1 C7x/MMA vs. ARM Cortex-A53 CPU):** Yalnızca model çıkarımında **31,7× hızlanma** (`1699,3 ms → 53,6 ms`), ön işleme ve çözümleme dahil uçtan uca boru hattında **23,7× hızlanma** (`0,58 FPS → 13,73 FPS`).
-- **8 bit niceleme etkisi:** 300 karelik test setinde FP32 referansa kıyasla (`0,967 → 0,953`) yalnızca **−0,014 mAP@0.5** kaybıyla gerçek zamanlı hız elde edilmiştir.
+- **Hızlandırıcı kazanımı (T3-GEM-O1 C7x/MMA vs. ARM Cortex-A53 CPU):** Yalnızca model çıkarımında **30,6× hızlanma** (`1067,8 ms → 34,9 ms`), ön işleme ve çözümleme dahil uçtan uca boru hattında **22,4× hızlanma** (`0,92 FPS → 20,61 FPS`).
+- **Çözünürlük–hız ödünleşimi (kartta ölçüldü):** Aynı ağırlıkla `640×480` girişi `mAP@0.5 = 0,953` ve `13,92 FPS` (`71,9 ms`) verirken, `512×384` girişi yalnızca **−0,009 mAP@0.5** farkla hızı **+%48 artırarak 20,61 FPS**'ye (`48,5 ms`) çıkarır; 4:3 en-boy oranı korunduğu için ön işleme kopyasız tek adımda tamamlanır.
+- **8 bit niceleme etkisi:** 300 karelik test setinde FP32 referansa kıyasla (`0,964 → 0,944`) yalnızca **−0,020 mAP@0.5** kaybıyla gerçek zamanlı hız elde edilmiştir.
 - **Canlı donanım doğrulaması:** Sonix USB kamera (`/dev/video2`, 640×480) + C7x TIDL + kart üstü ICM-20948 IMU (`/dev/spidev0.3`) birlikte canlı olarak çalıştırılmış, laboratuvar ortamında fiziksel turuncu Talon İHA hedefi kırmızı yangın tüpleri gibi zorlu arka plan nesnelerinde yanlış alarm üretmeden başarıyla tespit edilip izlenmiştir.
 
 ## Demo videosu

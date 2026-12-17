@@ -38,9 +38,28 @@ class _YenidenKullanSunucu(ThreadingHTTPServer):
 class MJPEGYayin:
     def __init__(self, port: int):
         self._kare: bytes | None = None
+        self._ham: np.ndarray | None = None
+        self._ham_sira = 0
         self._sira = 0
+        self._ham_kosul = threading.Condition()
         self._kosul = threading.Condition()
         yayin = self
+
+        def kodlayici():
+            son = 0
+            while True:
+                with yayin._ham_kosul:
+                    yayin._ham_kosul.wait_for(lambda: yayin._ham_sira != son, timeout=1.0)
+                    if yayin._ham_sira == son or yayin._ham is None:
+                        continue
+                    bgr = yayin._ham
+                    son = yayin._ham_sira
+                ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                if ok:
+                    with yayin._kosul:
+                        yayin._kare = jpg.tobytes()
+                        yayin._sira += 1
+                        yayin._kosul.notify_all()
 
         class Isleyici(BaseHTTPRequestHandler):
             def log_message(self, *a):  # sessiz
@@ -69,16 +88,15 @@ class MJPEGYayin:
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     pass
 
+        threading.Thread(target=kodlayici, daemon=True).start()
         self.sunucu = _YenidenKullanSunucu(("0.0.0.0", port), Isleyici)
         threading.Thread(target=self.sunucu.serve_forever, daemon=True).start()
 
     def gonder(self, bgr: np.ndarray) -> None:
-        ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if ok:
-            with self._kosul:
-                self._kare = jpg.tobytes()
-                self._sira += 1
-                self._kosul.notify_all()
+        with self._ham_kosul:
+            self._ham = bgr.copy()
+            self._ham_sira += 1
+            self._ham_kosul.notify_all()
 
 
 def kaynak_ac(kaynak: str):

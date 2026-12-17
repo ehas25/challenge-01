@@ -63,6 +63,10 @@ def on_isle(bgr: np.ndarray, girdi_h: int, girdi_w: int) -> tuple[np.ndarray, Le
     h, w = bgr.shape[:2]
     oran = min(girdi_w / w, girdi_h / h)
     yeni_w, yeni_h = int(round(w * oran)), int(round(h * oran))
+    if yeni_w == girdi_w and yeni_h == girdi_h and cv2 is not None and hasattr(cv2, "dnn"):
+        # En-boy oranı tam eşleştiğinde (ör. 640x480 -> 512x384) dolgu/kopya olmadan tek adımda dönüştür
+        x = cv2.dnn.blobFromImage(bgr, scalefactor=1.0 / 255.0, size=(girdi_w, girdi_h), swapRB=True, crop=False)
+        return x, Letterbox(oran, 0.0, 0.0, h, w)
     if (yeni_w, yeni_h) != (w, h):
         bgr = _boyutlandir(bgr, yeni_w, yeni_h)
     pad_x, pad_y = (girdi_w - yeni_w) / 2.0, (girdi_h - yeni_h) / 2.0

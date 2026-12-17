@@ -6,7 +6,7 @@ ham evrişim çıktılarında keser (bkz. src/tespit.py): 6 çıktı = (kutu, si
 NMS gerektirmeyen YOLO26 "one2one" kafası kullanılır.
 
 Kullanım:
-    python training/onnx_aktar.py --agirlik best.pt --cikti model/falcon_yolo26s_480x640.onnx --yukseklik 480 --genislik 640
+    python training/onnx_aktar.py --agirlik best.pt --cikti model/falcon_yolo26s_384x512.onnx --yukseklik 384 --genislik 512
 """
 
 from __future__ import annotations
@@ -92,8 +92,8 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--agirlik", required=True, type=Path)
     p.add_argument("--cikti", required=True, type=Path)
-    p.add_argument("--yukseklik", type=int, default=480)
-    p.add_argument("--genislik", type=int, default=640)
+    p.add_argument("--yukseklik", type=int, default=384)
+    p.add_argument("--genislik", type=int, default=512)
     p.add_argument("--opset", type=int, default=17)
     p.add_argument("--sadelestirme-yok", action="store_true", help="onnxslim sadeleştirmesini atla")
     p.add_argument("--sppf-5x5", action="store_true", help="SPPF 5x5 MaxPool'u 2x(3x3) olarak bölme")

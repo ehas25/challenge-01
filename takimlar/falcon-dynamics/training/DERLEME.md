@@ -34,13 +34,13 @@ Böylece tüm **534 ONNX düğümü** tek bir C7x/MMA alt grafiğinde hızlandı
 
 ```bash
 python3 training/tidl_derle.py \
-    --model model/falcon_yolo26s_480x640.onnx \
+    --model model/falcon_yolo26s_384x512.onnx \
     --kalibrasyon kalibrasyon \
     --cikti model/artifacts \
     --adet 16 --iterasyon 1 --bit 8 --dogruluk 0
 ```
 
-> **Donanım notu:** AM67A SDK 11.0 üzerinde karma 8/16 bit çıktı seçeneği (`--cikti-16bit`) C7x çekirdeğinde kilitlenmeye yol açtığı için saf 8 bit (`--bit 8`) derleme kullanılmıştır; bu ayar 300 test karesinde `mAP@0.5 = 0,953` başarımını korur.
+> **Donanım notu:** AM67A SDK 11.0 üzerinde karma 8/16 bit çıktı seçeneği (`--cikti-16bit`) C7x çekirdeğinde kilitlenmeye yol açtığı için saf 8 bit (`--bit 8`) derleme kullanılmıştır; bu ayar 512×384 girişle 300 test karesinde `mAP@0.5 = 0,944` ve `20,7 FPS` başarımını verir.
 
 ## 4. Paketle
 

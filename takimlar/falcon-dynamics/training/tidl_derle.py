@@ -6,7 +6,7 @@ Derleme x86 Linux ana bilgisayarda yapılır (kartta değil). Kartın Edge AI s�
 Ortam hazırlığı için training/DERLEME.md dosyasına bakın. Özet:
 
     cd edgeai-tidl-tools && source ./setup_env.sh am67a   # TIDL_TOOLS_PATH ve LD_LIBRARY_PATH ayarlar
-    python3 training/tidl_derle.py --model model/falcon_yolo26s_480x640.onnx \
+    python3 training/tidl_derle.py --model model/falcon_yolo26s_384x512.onnx \
         --kalibrasyon <kalibrasyon_goruntuleri/> --cikti model/artifacts
 
 Kalibrasyon görüntüleri EĞİTİM verisinden seçilir (test-seti/ DEĞİL). 8 bit niceleme için 50-100 görüntü
